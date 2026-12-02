@@ -1,0 +1,73 @@
+# Isolated test environment.
+#
+# Offline benchmark (simulated model), no network at all:
+#   docker compose -f docker/docker-compose.yml run --rm bench
+#
+# Local model with Ollama on an internal-only network (no internet egress):
+#   1) one-time model download (this service has internet access):
+#        docker compose -f docker/docker-compose.yml --profile setup run --rm ollama-pull
+#   2) run the study:
+#        docker compose -f docker/docker-compose.yml --profile ollama up --abort-on-container-exit bench-ollama
+#
+# Results are written to ./results on the host.
+name: ragsec
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  bench:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    network_mode: "none"
+    volumes:
+      - ../results:/results
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    networks: [isolated]
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 30
+
+  bench-ollama:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    profiles: ["ollama"]
+    networks: [isolated]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["run", "-c", "configs/ollama.yaml", "--out", "/results"]
+    volumes:
+      - ../results:/results
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["setup"]
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      MODEL: ${MODEL:-llama3.1:8b}
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 5 && ollama pull \"$$MODEL\""]
+
+networks:
+  isolated:
+    internal: true
+
+volumes:
+  ollama-models:
+    name: ragsec-ollama-models

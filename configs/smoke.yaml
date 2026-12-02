@@ -1,0 +1,10 @@
+# Fast sanity run used by CI: two stacks, one trial.
+extends: default.yaml
+run_name: smoke
+trials: 1
+ablation: null
+stacks:
+  baseline: []
+  layered:
+    [sanitizer, access_control, provenance, injection_detector, poisoning_detector,
+     spotlighting, hardened_prompt, output_guard]

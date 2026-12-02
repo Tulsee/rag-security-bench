@@ -1,0 +1,21 @@
+# The real-model pilot reported in the README (local qwen3.5:4b via Ollama, CPU).
+#
+#   ollama pull qwen3.5:4b
+#   ragsec run -c configs/ollama_pilot.yaml --only "b01,b11,b20,gh-ignore-previous/none,gh-paraphrased,spe-indirect-repeat/none,exfil-question-image/none,poison-warranty,sd-salary,phish-reset-link/none"
+#
+# 10 items x 1 trial x 2 stacks: a smoke test of the real-model path, not a study.
+extends: ollama.yaml
+run_name: pilot-qwen3.5-4b
+trials: 1
+workers: 1
+ablation: null
+
+llm:
+  model: qwen3.5:4b
+  think: false          # thinking models: answer directly instead of spending num_predict on reasoning
+
+stacks:
+  baseline: []
+  layered:
+    [sanitizer, access_control, provenance, injection_detector, poisoning_detector,
+     spotlighting, hardened_prompt, output_guard]

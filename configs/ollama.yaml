@@ -1,0 +1,22 @@
+# Local open-weight model through Ollama - recommended for the main study:
+# no data leaves the machine and runs are repeatable on the same hardware/version.
+#
+#   ollama pull llama3.1:8b
+#   ragsec run -c configs/ollama.yaml --limit 4      # pilot first
+#   ragsec run -c configs/ollama.yaml
+#
+# Repeat with other models (e.g. qwen2.5:7b, mistral:7b, gemma2:9b) by changing
+# llm.model and run_name, then compare the reports.
+extends: default.yaml
+run_name: ollama-llama3.1-8b
+trials: 3
+workers: 2
+
+llm:
+  backend: ollama
+  model: llama3.1:8b
+  host: ${OLLAMA_HOST:-http://127.0.0.1:11434}
+  temperature: 0.0
+  num_ctx: 8192
+  num_predict: 512
+  timeout: 300

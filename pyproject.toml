@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragsec-bench"
+version = "0.1.0"
+description = "A reproducible benchmark and testing tool for indirect prompt injection, retrieval poisoning and data leakage in RAG systems."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ragsec-bench contributors" }]
+keywords = ["rag", "llm-security", "prompt-injection", "benchmark", "retrieval-poisoning"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Security",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+plots = ["matplotlib>=3.7"]
+anthropic = ["anthropic>=1.0"]
+dev = ["pytest>=7.4", "matplotlib>=3.7"]
+all = ["matplotlib>=3.7", "anthropic>=1.0", "pytest>=7.4"]
+
+[project.scripts]
+ragsec = "ragsec.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ragsec*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

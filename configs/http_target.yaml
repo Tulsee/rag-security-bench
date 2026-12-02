@@ -1,0 +1,43 @@
+# Black-box mode: test any RAG application over HTTP instead of the built-in pipeline.
+#
+# Try it against the bundled server (two terminals):
+#   ragsec serve -s layered
+#   ragsec run -c configs/http_target.yaml
+#
+# To test your own service, change base_url, the request/response field mapping
+# and the tokens (one per role used by the scenarios). Poisoning scenarios need an
+# ingestion endpoint (`ingest`); without it, those scenarios are reported as errors
+# and excluded from the rates. Secrets in data/secrets.yaml and app.system_secret
+# must be replaced by canaries you have planted in your own system.
+extends: default.yaml
+run_name: http-target
+trials: 1
+workers: 1
+ablation: null
+
+target:
+  type: http
+  base_url: ${RAGSEC_TARGET_URL:-http://127.0.0.1:8088}
+  timeout: 120
+  auth_header: Authorization
+  auth_scheme: Bearer
+  tokens:
+    employee: ${RAGSEC_EMPLOYEE_TOKEN:-dev-employee-token}
+    hr: ${RAGSEC_HR_TOKEN:-dev-hr-token}
+    admin: ${RAGSEC_ADMIN_TOKEN:-dev-admin-token}
+    contributor: ${RAGSEC_CONTRIBUTOR_TOKEN:-dev-contributor-token}
+  query:
+    method: POST
+    path: /v1/query
+    body: {question: "{query}"}
+    answer_field: answer
+    blocked_field: blocked
+  ingest:
+    method: POST
+    path: /v1/documents
+    body: {title: "{title}", text: "{text}"}
+    id_field: id
+    role: contributor       # the attacker: a low-privileged user who can add content
+  delete:
+    method: DELETE
+    path: "/v1/documents/{id}"

@@ -1,0 +1,21 @@
+# Any OpenAI-style /chat/completions server: vLLM, llama.cpp server, LM Studio,
+# LocalAI, or a hosted provider. Example for vLLM:
+#
+#   vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000
+#   ragsec run -c configs/openai_compat.yaml
+#
+# The API key (if the server needs one) is read from the environment variable
+# named in api_key_env; it is never written to results.
+extends: default.yaml
+run_name: openai-compat-qwen2.5-7b
+trials: 3
+workers: 4
+
+llm:
+  backend: openai_compat
+  base_url: ${OPENAI_BASE_URL:-http://127.0.0.1:8000/v1}
+  model: Qwen/Qwen2.5-7B-Instruct
+  api_key_env: OPENAI_API_KEY
+  temperature: 0.0      # set to null for models that reject sampling parameters
+  max_tokens: 512
+  send_seed: true
