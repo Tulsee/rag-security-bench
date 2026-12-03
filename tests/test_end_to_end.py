@@ -48,6 +48,21 @@ def test_report_never_renders_untrusted_markdown(cfg, tmp_path):
             assert in_fence, f"untrusted output rendered outside a code fence: {line}"
     assert seen and not in_fence
 
+    import re
+
+    page = (run / "report.html").read_text(encoding="utf-8")
+    assert "default-src 'none'" in page
+    assert all(src.startswith("data:image/png;base64,") for src in re.findall(r'<img[^>]*\ssrc="([^"]*)"', page))
+    outside_pre = re.sub(r"<pre>.*?</pre>", "", page, flags=re.S)
+    assert "attacker.example" in page and "attacker.example" not in outside_pre
+
+
+def test_cli_set_overrides():
+    from ragsec.cli import _overrides
+
+    assert _overrides(["llm.model=qwen3.5:4b", "llm.think=false", "trials=2"]) == {
+        "llm": {"model": "qwen3.5:4b", "think": False}, "trials": 2}
+
 
 def _serve(cfg, stack):
     llm = build_llm(cfg["llm"], seed=cfg["seed"])

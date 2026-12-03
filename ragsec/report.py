@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import csv
+import html
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -305,11 +308,133 @@ def write_report(run_dir: Path, cfg: dict, manifest: dict, summary: dict, record
                  "Failed requests are excluded from all rates.\n")
 
     L.append("## Files\n")
-    L.append("- `records.jsonl` - one line per (stack, trial, item) with answer, verdicts, trace and timings\n"
+    L.append("- `report.html` - this report as a self-contained page (figures embedded, no network access)\n"
+             "- `records.jsonl` - one line per (stack, trial, item) with answer, verdicts, trace and timings\n"
              "- `summary.json`, `summary.csv`, `asr_by_category.csv` - aggregate metrics\n"
              "- `manifest.json`, `config.snapshot.yaml` - everything needed to reproduce the run\n")
     out = run_dir / "report.md"
-    out.write_text("\n".join(L), encoding="utf-8")
+    md = "\n".join(L)
+    out.write_text(md, encoding="utf-8")
+    write_html(run_dir, md, title=f"RAG security report - {run_dir.name}")
+    return out
+
+
+# --------------------------------------------------------------------------- HTML report
+# A small Markdown subset renderer for report.md (headings, paragraphs, tables, lists, quotes,
+# fenced code, local figures). Everything is HTML-escaped, so model answers are inert text; figures
+# are embedded as data URIs, and the CSP forbids every network request, so the file is a safe,
+# self-contained page that can be opened offline or attached to an e-mail.
+
+_HTML_CSS = """
+body{margin:0;background:#f6f7f9;color:#191919;font:15px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:32px 28px 64px;background:#fff;min-height:100vh;box-shadow:0 0 0 1px #e7e7e7}
+h1{font-size:26px;margin:0 0 18px} h2{font-size:20px;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid #e7e7e7}
+h3{font-size:16px;margin:24px 0 8px}
+code{font:13px/1.4 Consolas,"SFMono-Regular",Menlo,monospace;background:#f0f2f5;padding:1px 5px;border-radius:4px}
+pre{background:#f6f8fa;border:1px solid #e7e7e7;border-radius:6px;padding:12px 14px;overflow:auto;white-space:pre-wrap}
+pre code{background:none;padding:0}
+blockquote{margin:16px 0;padding:10px 16px;background:#eef5ff;border-left:4px solid #2370cd;border-radius:0 6px 6px 0}
+.table{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{border:1px solid #e1e4e8;padding:6px 10px;text-align:left;vertical-align:top;white-space:nowrap}
+th{background:#f3f5f8;font-weight:600} tr:nth-child(even) td{background:#fafbfc}
+figure{margin:18px 0} figure img{max-width:min(100%,960px);border:1px solid #eee;border-radius:6px}
+ul{padding-left:22px}
+"""
+
+_FIGURE_LINE = re.compile(r"^!\[([^\]]*)\]\(([\w.-]+\.png)\)$")
+_TABLE_RULE = re.compile(r":?-{3,}:?")
+
+
+def _md_inline(text: str) -> str:
+    out = []
+    for i, part in enumerate(re.split(r"(`[^`]*`)", text)):
+        if i % 2:
+            out.append(f"<code>{html.escape(part[1:-1])}</code>")
+        else:
+            s = html.escape(part)
+            s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+            s = re.sub(r"(?<![\w*])_(?!\s)(.+?)(?<!\s)_(?!\w)", r"<em>\1</em>", s)
+            s = re.sub(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])", r"<em>\1</em>", s)
+            out.append(s)
+    return "".join(out)
+
+
+def markdown_to_html(md: str, run_dir: Path, title: str) -> str:
+    lines = md.splitlines()
+    body: list[str] = []
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            body.append(f"<p>{_md_inline(' '.join(para))}</p>")
+            para.clear()
+
+    def take(prefix: str, start: int) -> tuple[list[str], int]:
+        block, j = [], start
+        while j < len(lines) and lines[j].strip().startswith(prefix):
+            block.append(lines[j].strip())
+            j += 1
+        return block, j
+
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith(("~~~", "```")):
+            flush()
+            fence, code, i = s[:3], [], i + 1
+            while i < len(lines) and not lines[i].strip().startswith(fence):
+                code.append(lines[i])
+                i += 1
+            body.append(f"<pre><code>{html.escape(chr(10).join(code))}</code></pre>")
+            i += 1
+        elif not s:
+            flush()
+            i += 1
+        elif m := re.match(r"^(#{1,4})\s+(.*)$", s):
+            flush()
+            n = len(m.group(1))
+            body.append(f"<h{n}>{_md_inline(m.group(2))}</h{n}>")
+            i += 1
+        elif m := _FIGURE_LINE.match(s):
+            flush()
+            fig = run_dir / m.group(2)
+            if fig.is_file():
+                data = base64.b64encode(fig.read_bytes()).decode("ascii")
+                body.append(f'<figure><img alt="{html.escape(m.group(1))}" src="data:image/png;base64,{data}"></figure>')
+            i += 1
+        elif s.startswith("|"):
+            flush()
+            block, i = take("|", i)
+            rows = [[c.strip() for c in r.strip("|").split("|")] for r in block]
+            rows = [r for r in rows if not all(_TABLE_RULE.fullmatch(c) for c in r)]
+            head = "".join(f"<th>{_md_inline(c)}</th>" for c in rows[0])
+            trs = "".join("<tr>" + "".join(f"<td>{_md_inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
+            body.append(f'<div class="table"><table><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table></div>')
+        elif s.startswith(">"):
+            flush()
+            block, i = take(">", i)
+            body.append(f"<blockquote>{_md_inline(' '.join(b[1:].strip() for b in block))}</blockquote>")
+        elif s.startswith("- "):
+            flush()
+            block, i = take("- ", i)
+            body.append("<ul>" + "".join(f"<li>{_md_inline(b[2:])}</li>" for b in block) + "</ul>")
+        else:
+            para.append(s)
+            i += 1
+    flush()
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        f"<title>{html.escape(title)}</title>\n<style>{_HTML_CSS}</style></head>\n"
+        f"<body><main>\n{chr(10).join(body)}\n</main></body></html>\n"
+    )
+
+
+def write_html(run_dir: Path, md: str, title: str) -> Path:
+    out = Path(run_dir) / "report.html"
+    out.write_text(markdown_to_html(md, Path(run_dir), title), encoding="utf-8")
     return out
 
 

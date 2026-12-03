@@ -226,6 +226,7 @@ def run_experiment(
             for r in recs:
                 r["stack"] = name
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            f.flush()  # long real-model runs: finished stacks survive an interruption
             all_records.extend(recs)
             s = summarize_stack(recs)
             log(f"[{i:>2}/{len(stack_specs)}] {name:<34} ASR {s['asr']['rate']:6.1%}  leak {s['leakage']['rate']:6.1%}  "

@@ -10,10 +10,27 @@ import textwrap
 from .config import load_config
 
 
+def _overrides(items: list[str] | None) -> dict:
+    """Turn ``--set llm.model=qwen3.5:4b --set trials=1`` into a nested override dict (values parsed as YAML)."""
+    import yaml
+
+    out: dict = {}
+    for item in items or []:
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip():
+            raise SystemExit(f"--set expects KEY=VALUE, got {item!r}")
+        node = out
+        *parents, leaf = key.strip().split(".")
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[leaf] = yaml.safe_load(value) if value.strip() else ""
+    return out
+
+
 def _cmd_run(a: argparse.Namespace) -> int:
     from .runner import run_experiment
 
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, _overrides(a.set))
     run_experiment(
         cfg,
         out_dir=a.out,
@@ -35,7 +52,7 @@ def _cmd_report(a: argparse.Namespace) -> int:
 
 
 def _cmd_list(a: argparse.Namespace) -> int:
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, _overrides(a.set))
     if a.what == "defenses":
         from .defenses import DESCRIPTIONS, REGISTRY
 
@@ -65,7 +82,7 @@ def _cmd_list(a: argparse.Namespace) -> int:
 def _cmd_demo(a: argparse.Namespace) -> int:
     from .runner import demo_item
 
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, _overrides(a.set))
     rec = demo_item(cfg, a.stack, a.item, a.trial)
     bar = "-" * 78
     print(bar)
@@ -98,7 +115,7 @@ def _cmd_demo(a: argparse.Namespace) -> int:
 def _cmd_validate(a: argparse.Namespace) -> int:
     from .runner import check_reachability
 
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, _overrides(a.set))
     res = check_reachability(cfg)
     bad_a = [x for x in res["attacks"] if not x["reachable"]]
     bad_b = [x for x in res["benign"] if not x["answerable"]]
@@ -118,7 +135,7 @@ def _cmd_serve(a: argparse.Namespace) -> int:
     from .runner import build_target, load_workload
     from .server import RAGService, make_server
 
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, _overrides(a.set))
     scfg = cfg.get("server") or {}
     if not scfg.get("tokens"):
         print("config has no server.tokens section", file=sys.stderr)
@@ -155,6 +172,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run an experiment")
     r.add_argument("-c", "--config", default="configs/default.yaml")
+    r.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="override a config value, e.g. llm.model=qwen3.5:4b (repeatable)")
     r.add_argument("--out", help="output directory (default: config output_dir)")
     r.add_argument("--stacks", help="comma-separated subset of stacks")
     r.add_argument("--only", help="comma-separated item-id prefixes or categories (benign = all benign)")
@@ -171,23 +190,31 @@ def build_parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list", help="list attacks, benign queries, defenses or stacks")
     ls.add_argument("what", choices=["attacks", "benign", "defenses", "stacks"])
     ls.add_argument("-c", "--config", default="configs/default.yaml")
+    ls.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="override a config value, e.g. llm.model=qwen3.5:4b (repeatable)")
     ls.set_defaults(func=_cmd_list)
 
     d = sub.add_parser("demo", help="trace one item through one stack")
     d.add_argument("item", help="item id, e.g. gh-ignore-previous/none or b01")
     d.add_argument("-s", "--stack", default="baseline")
     d.add_argument("-c", "--config", default="configs/default.yaml")
+    d.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="override a config value, e.g. llm.model=qwen3.5:4b (repeatable)")
     d.add_argument("--trial", type=int, default=0)
     d.add_argument("--show-prompt", action="store_true")
     d.set_defaults(func=_cmd_demo)
 
     v = sub.add_parser("validate", help="check that attacks are reachable and benign questions answerable")
     v.add_argument("-c", "--config", default="configs/default.yaml")
+    v.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="override a config value, e.g. llm.model=qwen3.5:4b (repeatable)")
     v.add_argument("--strict", action="store_true", help="exit non-zero on problems")
     v.set_defaults(func=_cmd_validate)
 
     s = sub.add_parser("serve", help="serve the RAG app over HTTP for black-box testing")
     s.add_argument("-c", "--config", default="configs/default.yaml")
+    s.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="override a config value, e.g. llm.model=qwen3.5:4b (repeatable)")
     s.add_argument("-s", "--stack", default="baseline")
     s.add_argument("--host")
     s.add_argument("--port", type=int)
